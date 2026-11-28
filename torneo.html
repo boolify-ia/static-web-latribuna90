@@ -140,6 +140,21 @@
     .final-col{min-width:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;}
     .final-col-title{font-family:var(--T);font-size:1.4rem;letter-spacing:.08em;color:var(--gold);text-align:center;margin-bottom:.5rem;}
     .champion-mark{font-size:2rem;text-align:center;margin-bottom:.3rem;}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;font-family:var(--S);font-weight:600;font-size:.85rem;letter-spacing:.06em;text-transform:uppercase;padding:.65rem 1.1rem;border-radius:.6rem;border:none;cursor:pointer;transition:all .2s;}
+    .btn-gold{background:linear-gradient(135deg,var(--gold),#b8960c);color:var(--brown);}
+    .btn-gold:hover{filter:brightness(1.1);}
+    .btn-sm{padding:.35rem .75rem;font-size:.72rem;}
+    #insc-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:300;align-items:center;justify-content:center;padding:1rem;}
+    #insc-overlay.show{display:flex;}
+    .insc-box{background:#2a100c;border:1px solid var(--gold);border-radius:1rem;padding:2rem;max-width:380px;width:100%;}
+    .insc-box h3{font-family:var(--S);font-size:1.1rem;color:var(--gold);text-transform:uppercase;letter-spacing:.08em;margin-bottom:1rem;text-align:center;}
+    .field{display:flex;flex-direction:column;gap:.3rem;margin-bottom:.75rem;}
+    label{font-family:var(--S);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:rgba(245,240,232,0.6);display:block;margin-bottom:.3rem;}
+    input[type=text]{background:rgba(255,255,255,.06);border:1px solid rgba(212,175,55,.3);border-radius:.6rem;padding:.7rem .9rem;color:var(--cream);font-family:'Lato',sans-serif;font-size:.9rem;outline:none;width:100%;}
+    input[type=text]:focus{border-color:var(--gold);}
+    .msg{padding:.5rem .8rem;border-radius:.5rem;font-size:.82rem;text-align:center;}
+    .msg.ok{background:rgba(49,75,54,.4);color:#81c784;}
+    .msg.err{background:rgba(197,69,46,.25);color:#ef9a9a;}
   </style>
 </head>
 <body>
@@ -158,6 +173,20 @@
   <h1 id="torneo-nombre">Cargando...</h1>
   <p id="torneo-formato"></p>
   <div id="status-wrap"></div>
+</div>
+
+<!-- MODAL INSCRIPCIÓN -->
+<div id="insc-overlay">
+  <div class="insc-box">
+    <h3 id="insc-titulo">⚽ Inscribirse</h3>
+    <div id="insc-cupos" style="font-size:.8rem;color:rgba(245,240,232,0.6);text-align:center;margin-bottom:.75rem"></div>
+    <div class="field"><label>Tu nombre / apodo *</label><input id="insc-nombre" type="text" placeholder="Ej: El Pibe" maxlength="30"></div>
+    <div id="insc-msg" class="msg" style="display:none"></div>
+    <div style="display:flex;gap:.5rem;margin-top:.5rem">
+      <button class="btn btn-gold" id="insc-btn" onclick="enviarInscripcionModal()" style="flex:1"><i class="fas fa-futbol"></i> Inscribirme</button>
+      <button class="btn" style="background:rgba(255,255,255,.08);color:var(--cream)" onclick="cerrarFormInscripcion()">Cancelar</button>
+    </div>
+  </div>
 </div>
 
 <div class="container">
@@ -229,10 +258,12 @@ const db = getFirestore(initializeApp({
   messagingSenderId:"961712839386",
   appId:"1:961712839386:web:94e1a3f6a000c7d9a823e3"
 }));
+window._db = db; // exponer para modal de inscripción
 
 // Leer torneo activo
 const params = new URLSearchParams(location.search);
 let torneoId = params.get('id');
+window._getTorneoId = () => torneoId;
 const inscribirseId = params.get('inscribirse');
 
 // ── Formulario de inscripción pública ──────────────────────
@@ -327,6 +358,7 @@ function showNoTorneo(){
 }
 
 function render(t){
+  _torneoInscripcion = t; // para el modal de inscripción
   document.getElementById('torneo-nombre').textContent = t.nombre || 'Torneo FIFA';
   const fmtMap = {eliminacion:'Eliminación Directa', grupos:'Grupos + Eliminación', liga:'Todos contra todos'};
   document.getElementById('torneo-formato').textContent = `${fmtMap[t.formato]||t.formato} · ${t.jugadores?.length||0} jugadores`;
@@ -334,8 +366,12 @@ function render(t){
   const statusMap = {activo:'activo',finalizado:'finalizado',pendiente:'pendiente'};
   const st = t.estado||'pendiente';
   const icons = {activo:'🔴',finalizado:'🏆',pendiente:'⏳'};
+  const inscAbierta = t.inscripcionEstado==='abierto';
+  const inscritos = (t.inscritosPendientes||[]).length + (t.jugadores||[]).length;
+  const llena = t.inscripcionLimite>0 && inscritos>=t.inscripcionLimite;
   document.getElementById('status-wrap').innerHTML =
-    `<span class="status-badge ${statusMap[st]||'pendiente'}">${st==='activo'?'<span class="blink">●</span> ':icons[st]+' '}${st.toUpperCase()}</span>`;
+    `<span class="status-badge ${statusMap[st]||'pendiente'}">${st==='activo'?'<span class="blink">●</span> ':icons[st]+' '}${st.toUpperCase()}</span>`
+    + (inscAbierta && !llena ? ` <button class="btn btn-gold btn-sm" style="margin-left:.5rem" onclick="mostrarFormInscripcion()"><i class="fas fa-futbol"></i> Inscribirse</button>` : '');
 
   let html = '';
 
@@ -688,6 +724,55 @@ function avatar(j, size=36){
   return `<span style="${s}">${j?.foto?`<img src="${j.foto}" style="width:100%;height:100%;object-fit:cover">`:(j?.nombre?.[0]||'?')}</span>`;
 }
 function avatarSm(j){ return avatar(j, 22); }
+
+// ── Inscripción pública (modal) ──────────────────────────────
+let _torneoInscripcion = null;
+
+window.mostrarFormInscripcion = function(){
+  const overlay = document.getElementById('insc-overlay');
+  if(!overlay || !_torneoInscripcion) return;
+  const t = _torneoInscripcion;
+  document.getElementById('insc-titulo').textContent = `⚽ ${t.nombre||'Inscribirse'}`;
+  const inscritos = (t.inscritosPendientes||[]).length + (t.jugadores||[]).length;
+  const limEl = document.getElementById('insc-cupos');
+  limEl.textContent = t.inscripcionMsg
+    ? t.inscripcionMsg
+    : (t.inscripcionLimite>0 ? `${inscritos} de ${t.inscripcionLimite} cupos ocupados` : '');
+  document.getElementById('insc-nombre').value = '';
+  document.getElementById('insc-msg').style.display = 'none';
+  document.getElementById('insc-btn').disabled = false;
+  document.getElementById('insc-btn').innerHTML = '<i class="fas fa-futbol"></i> Inscribirme';
+  overlay.classList.add('show');
+};
+
+window.cerrarFormInscripcion = function(){
+  document.getElementById('insc-overlay').classList.remove('show');
+};
+
+window.enviarInscripcionModal = async function(){
+  const nombre = document.getElementById('insc-nombre').value.trim();
+  const msgEl = document.getElementById('insc-msg');
+  const btn = document.getElementById('insc-btn');
+  if(!nombre){
+    msgEl.style.display='block'; msgEl.className='msg err'; msgEl.textContent='Escribe tu nombre'; return;
+  }
+  btn.disabled=true; btn.innerHTML='Enviando...';
+  try{
+    const { updateDoc, doc, arrayUnion } = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+    const tid = window._getTorneoId ? window._getTorneoId() : null;
+    if(!tid || !window._db){ throw new Error('Sin conexión'); }
+    const nuevo = {id:'ins-'+Date.now().toString(36), nombre, foto:null, timestamp:Date.now()};
+    await updateDoc(doc(window._db, 'torneos', tid), {inscritosPendientes: arrayUnion(nuevo)});
+    msgEl.style.display='block'; msgEl.className='msg ok'; msgEl.textContent='✅ ¡Inscripción enviada! El admin la revisará pronto.';
+    btn.style.display='none';
+    setTimeout(()=>{ cerrarFormInscripcion(); btn.style.display=''; btn.innerHTML='<i class="fas fa-futbol"></i> Inscribirme'; }, 2500);
+  }catch(e){
+    msgEl.style.display='block'; msgEl.className='msg err'; msgEl.textContent='Error al enviar. Intenta de nuevo.';
+    btn.disabled=false; btn.innerHTML='<i class="fas fa-futbol"></i> Inscribirme';
+  }
+};
+
+// ── fin inscripción ──────────────────────────────────────────
 
 init();
 </script>

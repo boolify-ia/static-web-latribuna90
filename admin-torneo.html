@@ -140,13 +140,13 @@
         <div id="inscripcion-form" style="display:none;margin-bottom:.75rem;padding:.75rem;background:rgba(0,0,0,.2);border-radius:.6rem">
           <div class="row" style="margin-bottom:.5rem">
             <div class="field"><label>¿Permitir inscripciones?</label>
-              <select id="insc-estado" onchange="guardarConfigInscripcion()">
+              <select id="insc-estado">
                 <option value="cerrado">Cerrado</option>
                 <option value="abierto">Abierto</option>
               </select>
             </div>
             <div class="field"><label>Límite de inscritos (0=ilimitado)</label>
-              <input id="insc-limite" type="number" min="0" max="64" placeholder="0" onchange="guardarConfigInscripcion()">
+              <input id="insc-limite" type="number" min="0" max="64" placeholder="0">
             </div>
           </div>
           <div class="field" style="margin-bottom:.5rem"><label>Mensaje de bienvenida (opcional)</label>
