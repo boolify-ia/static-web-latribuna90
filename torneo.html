@@ -219,7 +219,7 @@ function startAutoRotate(total){
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, doc, getDoc, collection, query, orderBy, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, doc, getDoc, updateDoc, arrayUnion, collection, query, orderBy, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const db = getFirestore(initializeApp({
   apiKey:"AIzaSyDpSwCwCwGtm2EXML5HWFrajqfKeZMff48",
@@ -231,7 +231,74 @@ const db = getFirestore(initializeApp({
 }));
 
 // Leer torneo activo
-let torneoId = new URLSearchParams(location.search).get('id');
+const params = new URLSearchParams(location.search);
+let torneoId = params.get('id');
+const inscribirseId = params.get('inscribirse');
+
+// ── Formulario de inscripción pública ──────────────────────
+if(inscribirseId){
+  torneoId = inscribirseId;
+
+  const snap = await getDoc(doc(db,'torneos',torneoId));
+  if(!snap.exists()){ showNoTorneo(); return; }
+  const T = snap.data();
+
+  document.getElementById('torneo-nombre').textContent = T.nombre||'Torneo';
+  document.getElementById('torneo-formato').textContent = 'Inscripción';
+  document.getElementById('status-wrap').innerHTML = '';
+
+  const estado = T.inscripcionEstado||'cerrado';
+  const limite = T.inscripcionLimite||0;
+  const inscritos = (T.inscritosPendientes||[]).length + (T.jugadores||[]).length;
+  const lleno = limite>0 && inscritos>=limite;
+
+  if(estado!=='abierto' || lleno){
+    document.getElementById('main-content').innerHTML = `
+      <div class="no-torneo">
+        <div class="icon">${lleno?'🚫':'🔒'}</div>
+        <h2>${lleno?'Cupos agotados':'Inscripciones cerradas'}</h2>
+        <p>${lleno?'Ya no hay cupos disponibles para este torneo.':'Las inscripciones no están abiertas aún.'}</p>
+      </div>`;
+    return;
+  }
+
+  document.getElementById('main-content').innerHTML = `
+    <div style="max-width:400px;margin:0 auto">
+      <div style="background:rgba(49,75,54,.2);border:1px solid rgba(129,199,132,.3);border-radius:1rem;padding:2rem;margin-bottom:1.5rem;text-align:center">
+        <div style="font-size:2.5rem;margin-bottom:.5rem">⚽</div>
+        <div style="font-family:var(--S);font-size:1.1rem;color:#81c784;font-weight:700;text-transform:uppercase;letter-spacing:.08em">${T.inscripcionMsg||'¡Inscríbete!'}</div>
+        ${limite>0?`<div style="font-size:.82rem;color:var(--muted);margin-top:.3rem">${inscritos} de ${limite} cupos ocupados</div>`:''}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:.75rem">
+        <div class="field"><label>Tu nombre / apodo *</label><input id="ins-nombre" type="text" placeholder="Ej: El Pibe" maxlength="30"></div>
+        <div id="ins-msg" class="msg" style="display:none"></div>
+        <button class="btn btn-gold" onclick="enviarInscripcion()" style="width:100%;font-size:1rem;padding:.85rem"><i class="fas fa-futbol"></i> Inscribirme</button>
+        <p style="font-size:.72rem;color:var(--muted);text-align:center">Tu inscripción será revisada por el admin antes de ser confirmada.</p>
+      </div>
+    </div>`;
+
+  window.enviarInscripcion = async function(){
+    const nombre = document.getElementById('ins-nombre').value.trim();
+    const msgEl = document.getElementById('ins-msg');
+    if(!nombre){ msgEl.style.display='block'; msgEl.className='msg err'; msgEl.textContent='Escribe tu nombre'; return; }
+    const btn = document.querySelector('#main-content .btn-gold');
+    btn.disabled=true; btn.textContent='Enviando...';
+    try{
+      const nuevo = {id:'ins-'+Date.now().toString(36), nombre, foto:null, timestamp:Date.now()};
+      await updateDoc(doc(db,'torneos',torneoId),{inscritosPendientes: arrayUnion(nuevo)});
+      document.getElementById('main-content').innerHTML = `
+        <div class="no-torneo">
+          <div class="icon">✅</div>
+          <h2>¡Inscripción enviada!</h2>
+          <p>Espera a que el admin confirme tu participación, ${nombre}.<br>¡Mucha suerte! 🎮</p>
+        </div>`;
+    }catch(e){
+      msgEl.style.display='block'; msgEl.className='msg err'; msgEl.textContent='Error: '+e.message;
+      btn.disabled=false; btn.textContent='Inscribirme';
+    }
+  };
+  return; // No seguir con la vista normal
+}
 
 async function init(){
   if(!torneoId){

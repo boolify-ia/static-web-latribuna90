@@ -115,10 +115,17 @@
       </div>
       <div class="row" style="margin-bottom:.75rem">
         <div class="field"><label>Formato</label>
-          <select id="t-formato">
+          <select id="t-formato" onchange="toggleGrupoOpts()">
             <option value="eliminacion">Eliminación directa</option>
             <option value="grupos">Grupos + Eliminación</option>
             <option value="liga">Todos contra todos (Liga)</option>
+          </select>
+        </div>
+        <div class="field" id="campo-por-grupo" style="display:none"><label>Jugadores por grupo</label>
+          <select id="t-porgrupo">
+            <option value="3">3 por grupo</option>
+            <option value="4" selected>4 por grupo</option>
+            <option value="5">5 por grupo</option>
           </select>
         </div>
       </div>
@@ -143,9 +150,39 @@
           </div>
         </div>
 
+        <!-- INSCRIPCIÓN PÚBLICA -->
+        <div class="card-header" style="margin-top:.5rem">
+          <h2>📋 Inscripciones</h2>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+            <button class="btn btn-outline btn-sm" onclick="copiarLinkInscripcion()"><i class="fas fa-link"></i> Link inscripción</button>
+            <button class="btn btn-outline btn-sm" onclick="toggleForm('inscripcion-form')"><i class="fas fa-cog"></i> Config</button>
+          </div>
+        </div>
+        <div id="inscripcion-form" style="display:none;margin-bottom:.75rem;padding:.75rem;background:rgba(0,0,0,.2);border-radius:.6rem">
+          <div class="row" style="margin-bottom:.5rem">
+            <div class="field"><label>¿Permitir inscripciones?</label>
+              <select id="insc-estado" onchange="guardarConfigInscripcion()">
+                <option value="cerrado">Cerrado</option>
+                <option value="abierto">Abierto</option>
+              </select>
+            </div>
+            <div class="field"><label>Límite de inscritos (0=ilimitado)</label>
+              <input id="insc-limite" type="number" min="0" max="64" placeholder="0" onchange="guardarConfigInscripcion()">
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:.5rem"><label>Mensaje de bienvenida (opcional)</label>
+            <input id="insc-msg" type="text" placeholder="¡Inscríbete a la Copa La Tribuna!">
+          </div>
+          <button class="btn btn-green btn-sm" onclick="guardarConfigInscripcion()"><i class="fas fa-save"></i> Guardar config</button>
+        </div>
+        <div id="inscritos-pendientes" style="display:none;margin-bottom:.75rem">
+          <div style="font-family:var(--S);font-size:.7rem;text-transform:uppercase;letter-spacing:.1em;color:var(--gold);margin-bottom:.4rem">Pendientes de aprobar</div>
+          <div id="inscritos-list"></div>
+        </div>
+
         <!-- JUGADORES -->
         <div class="card-header" style="margin-top:.5rem">
-          <h2>👤 Jugadores</h2>
+          <h2>👤 Jugadores <span id="jugadores-count" style="font-family:var(--B);font-weight:400;font-size:.8rem;color:var(--muted)"></span></h2>
           <button class="btn btn-outline btn-sm" onclick="toggleForm('add-player-form')"><i class="fas fa-plus"></i> Agregar</button>
         </div>
         <div id="add-player-form" style="display:none;margin-bottom:.75rem">
@@ -361,6 +398,12 @@ window.aplicarFmt = function(key){
   document.querySelectorAll('#rec-cards > div').forEach((el,i)=>{
     el.style.border = ['eliminacion','grupos','liga'][i]===key?'1px solid var(--gold)':'1px solid rgba(255,255,255,.1)';
   });
+  toggleGrupoOpts();
+};
+
+window.toggleGrupoOpts = function(){
+  const fmt = document.getElementById('t-formato').value;
+  document.getElementById('campo-por-grupo').style.display = fmt==='grupos'?'flex':'none';
 };
 
 // ══════════════════════════════════════════════
@@ -373,7 +416,12 @@ window.crearTorneo = async function(){
   const msg = document.getElementById('create-msg');
   if(!nombre){ showMsg(msg,'err','Ingresa un nombre'); return; }
   const data = {nombre,formato,estado:'pendiente',jugadores:[],partidos:[],nEsperados:nEsp,createdAt:serverTimestamp()};
-  if(formato==='grupos'){ data.porGrupo=nEsp<=9?3:4; data.clasificadosPorGrupo=2; }
+  if(formato==='grupos'){
+    data.porGrupo = parseInt(document.getElementById('t-porgrupo').value)||4;
+    data.clasificadosPorGrupo = 2;
+    data.inscripcionEstado = 'cerrado';
+    data.inscripcionLimite = 0;
+  }
   try{
     const ref = await addDoc(collection(db,'torneos'),data);
     showMsg(msg,'ok','✅ Torneo creado');
@@ -416,6 +464,7 @@ function abrirMgmt(id, data){
   document.getElementById('mgmt-title').textContent = data.nombre;
   document.getElementById('torneo-mgmt').scrollIntoView({behavior:'smooth'});
   renderJugadores();
+  renderInscripcion();
   loadPartidos();
   updateCampeonSelect();
 }
@@ -468,6 +517,8 @@ window.agregarJugador = async function(){
 function renderJugadores(){
   const el=document.getElementById('jugadores-list');
   const js=T?.jugadores||[];
+  const cntEl=document.getElementById('jugadores-count');
+  if(cntEl) cntEl.textContent = js.length ? `(${js.length})` : '';
   if(!js.length){ el.innerHTML='<div class="empty">Sin jugadores aún</div>'; return; }
   el.innerHTML=js.map((j,i)=>`
     <div class="jugador-row">
@@ -511,7 +562,8 @@ window.generarFixture = async function(){
   if(T.formato==='eliminacion'){
     partidos=generarElim(shuffled);
   } else if(T.formato==='grupos'){
-    const {gruposArr}=gruposOptimos(shuffled);
+    const pg = T.porGrupo || 4;
+    const {gruposArr}=gruposOptimos(shuffled, pg);
     grupos={}; gruposArr.forEach((g,i)=>{ grupos[`g${i}`]=g.map(j=>j.id); });
     partidos=generarGrupos(gruposArr);
   } else {
@@ -538,7 +590,8 @@ window.generarFaseEliminatoria = async function(){
   });
   if(clasif.length<2){ showMsg(msg,'err','No hay suficientes clasificados'); return; }
   const jugClasif=clasif.map(id=>T.jugadores.find(j=>j.id===id)).filter(Boolean);
-  const nuevos=generarElim(shuffle(jugClasif));
+  const idOffset=(T.partidos||[]).length; // evitar colisión de IDs con partidos de grupo
+  const nuevos=generarElim(shuffle(jugClasif), idOffset);
   const partidos=[...(T.partidos||[]),...nuevos];
   await updateDoc(doc(db,'torneos',T.id),{partidos});
   T={...T,partidos};
@@ -546,16 +599,17 @@ window.generarFaseEliminatoria = async function(){
   showMsg(msg,'ok',`✅ Fase eliminatoria generada: ${jugClasif.length} clasificados`);
 };
 
-function generarElim(js){
+function generarElim(js, idOffset=0){
+  // idOffset evita colisión de IDs cuando hay partidos de grupo previos
   const n=js.length;
   let clasif=1; while(clasif*2<=n) clasif*=2;
   const nPares=n-clasif, nJR1=nPares*2;
   const r1js=js.slice(0,nJR1), byes=js.slice(nJR1);
-  const partidos=[]; let pid=0;
+  const partidos=[]; let pid=idOffset;
 
   // Ronda 0: un partido por par, ordenEnRonda = 0..nPares-1
   for(let i=0;i<nJR1;i+=2){
-    partidos.push({id:'p'+(pid++),j1:r1js[i].id,j2:r1js[i+1].id,
+    partidos.push({id:'e'+(pid++),j1:r1js[i].id,j2:r1js[i+1].id,
       score1:null,score2:null,ganador:null,rondaIdx:0,ordenEnRonda:Math.floor(i/2)});
   }
 
@@ -574,7 +628,7 @@ function generarElim(js){
         j1 = i >= nPares ? (byes[i-nPares]?.id||null) : null;
         j2 = (i+1) >= nPares ? (byes[(i+1)-nPares]?.id||null) : null;
       }
-      partidos.push({id:'p'+(pid++),j1,j2,score1:null,score2:null,ganador:null,rondaIdx:ri,ordenEnRonda:orden});
+      partidos.push({id:'e'+(pid++),j1,j2,score1:null,score2:null,ganador:null,rondaIdx:ri,ordenEnRonda:orden});
     }
     size=size/2; ri++;
   }
@@ -641,12 +695,16 @@ function generarLiga(js){
   return p;
 }
 
-function gruposOptimos(js){
+function gruposOptimos(js, pgDeseado=null){
   const n=js.length;
-  let mejorPg=4,mejorScore=-1;
-  for(let pg=3;pg<=5;pg++){
-    const nG=Math.ceil(n/pg),resto=n%nG,score=10-(resto===0?0:1)-Math.abs(pg-4);
-    if(score>mejorScore){mejorScore=score;mejorPg=pg;}
+  let mejorPg;
+  if(pgDeseado){ mejorPg=pgDeseado; }
+  else{
+    let mejorScore=-1;
+    for(let pg=3;pg<=5;pg++){
+      const nG=Math.ceil(n/pg),resto=n%nG,score=10-(resto===0?0:1)-Math.abs(pg-4);
+      if(score>mejorScore){mejorScore=score;mejorPg=pg;}
+    }
   }
   const nG=Math.ceil(n/mejorPg),gruposArr=[];
   for(let i=0;i<nG;i++) gruposArr.push([]);
@@ -888,6 +946,74 @@ window.toggleIdaVuelta = async function(pid){
   }
   await updateDoc(doc(db,'torneos',T.id),{partidos});
   T={...T,partidos}; loadPartidos();
+};
+
+// ══════════════════════════════════════════════
+// INSCRIPCIONES PÚBLICAS
+// ══════════════════════════════════════════════
+window.copiarLinkInscripcion = function(){
+  if(!T){ return; }
+  const url = location.origin + location.pathname.replace('admin-torneo.html','torneo.html') + '?inscribirse=' + T.id;
+  navigator.clipboard.writeText(url).then(()=>{
+    showMsg(document.getElementById('fixture-msg'),'ok','✅ Link copiado: '+url);
+  }).catch(()=>{
+    prompt('Copia este link:', url);
+  });
+};
+
+window.guardarConfigInscripcion = async function(){
+  if(!T) return;
+  const estado = document.getElementById('insc-estado').value;
+  const limite = parseInt(document.getElementById('insc-limite').value)||0;
+  const msgBienvenida = document.getElementById('insc-msg').value.trim();
+  await updateDoc(doc(db,'torneos',T.id),{inscripcionEstado:estado,inscripcionLimite:limite,inscripcionMsg:msgBienvenida});
+  T={...T,inscripcionEstado:estado,inscripcionLimite:limite,inscripcionMsg:msgBienvenida};
+  showMsg(document.getElementById('fixture-msg'),'ok','✅ Configuración guardada');
+  renderInscripcion();
+};
+
+function renderInscripcion(){
+  if(!T) return;
+  // Sincronizar campos
+  const selEl = document.getElementById('insc-estado');
+  const limEl = document.getElementById('insc-limite');
+  const msgEl = document.getElementById('insc-msg');
+  if(selEl) selEl.value = T.inscripcionEstado||'cerrado';
+  if(limEl) limEl.value = T.inscripcionLimite||0;
+  if(msgEl) msgEl.value = T.inscripcionMsg||'';
+
+  // Mostrar inscritos pendientes de aprobación
+  const pendientes = (T.inscritosPendientes||[]);
+  const pEl = document.getElementById('inscritos-pendientes');
+  const listEl = document.getElementById('inscritos-list');
+  if(!pEl||!listEl) return;
+  if(!pendientes.length){ pEl.style.display='none'; return; }
+  pEl.style.display='block';
+  listEl.innerHTML = pendientes.map(ins=>`
+    <div class="jugador-row">
+      <div class="j-avatar">${ins.foto?`<img src="${ins.foto}">`:(ins.nombre[0]||'?')}</div>
+      <div class="j-name" style="flex:1">${ins.nombre}</div>
+      <span style="font-size:.7rem;color:var(--muted);margin-right:.5rem">${ins.timestamp?new Date(ins.timestamp).toLocaleDateString('es-CO'):'—'}</span>
+      <button class="btn btn-green btn-xs" onclick="aprobarInscrito('${ins.id}')"><i class="fas fa-check"></i> Aprobar</button>
+      <button class="btn btn-red btn-xs" onclick="rechazarInscrito('${ins.id}')"><i class="fas fa-times"></i></button>
+    </div>`).join('');
+}
+
+window.aprobarInscrito = async function(insId){
+  const ins = (T.inscritosPendientes||[]).find(x=>x.id===insId);
+  if(!ins) return;
+  const jugadores=[...(T.jugadores||[]),{id:'j-'+Date.now().toString(36),nombre:ins.nombre,foto:ins.foto||null}];
+  const inscritosPendientes=(T.inscritosPendientes||[]).filter(x=>x.id!==insId);
+  await updateDoc(doc(db,'torneos',T.id),{jugadores,inscritosPendientes});
+  T={...T,jugadores,inscritosPendientes};
+  renderJugadores(); renderInscripcion(); updateCampeonSelect();
+};
+
+window.rechazarInscrito = async function(insId){
+  const inscritosPendientes=(T.inscritosPendientes||[]).filter(x=>x.id!==insId);
+  await updateDoc(doc(db,'torneos',T.id),{inscritosPendientes});
+  T={...T,inscritosPendientes};
+  renderInscripcion();
 };
 
 // ══════════════════════════════════════════════
