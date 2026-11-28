@@ -260,6 +260,9 @@ const db = getFirestore(initializeApp({
 }));
 window._db = db; // exponer para modal de inscripción
 
+// Variables globales del módulo
+let _torneoInscripcion = null;
+
 // Leer torneo activo
 const params = new URLSearchParams(location.search);
 let torneoId = params.get('id');
@@ -726,8 +729,6 @@ function avatar(j, size=36){
 function avatarSm(j){ return avatar(j, 22); }
 
 // ── Inscripción pública (modal) ──────────────────────────────
-let _torneoInscripcion = null;
-
 window.mostrarFormInscripcion = function(){
   const overlay = document.getElementById('insc-overlay');
   if(!overlay || !_torneoInscripcion) return;
