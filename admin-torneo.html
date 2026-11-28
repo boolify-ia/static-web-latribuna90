@@ -108,27 +108,6 @@
         <div class="field"><label>Nombre del torneo</label><input id="t-nombre" type="text" placeholder="Ej: Copa La Tribuna #1"></div>
         <div class="field"><label>Número de jugadores esperados</label><input id="t-njugadores" type="number" min="2" max="32" placeholder="Ej: 8" oninput="calcRec()"></div>
       </div>
-      <div id="rec-box">
-        <div class="rec-header">⚡ Recomendación automática</div>
-        <div id="rec-cards"></div>
-        <div id="rec-summary"></div>
-      </div>
-      <div class="row" style="margin-bottom:.75rem">
-        <div class="field"><label>Formato</label>
-          <select id="t-formato" onchange="toggleGrupoOpts()">
-            <option value="eliminacion">Eliminación directa</option>
-            <option value="grupos">Grupos + Eliminación</option>
-            <option value="liga">Todos contra todos (Liga)</option>
-          </select>
-        </div>
-        <div class="field" id="campo-por-grupo" style="display:none"><label>Jugadores por grupo</label>
-          <select id="t-porgrupo">
-            <option value="3">3 por grupo</option>
-            <option value="4" selected>4 por grupo</option>
-            <option value="5">5 por grupo</option>
-          </select>
-        </div>
-      </div>
       <button class="btn btn-gold" onclick="crearTorneo()"><i class="fas fa-plus"></i> Crear Torneo</button>
       <p class="msg" id="create-msg" style="display:none;margin-top:.5rem"></p>
     </div>
@@ -218,7 +197,23 @@
 
         <!-- FIXTURE -->
         <div class="card-header"><h2>⚙️ Fixture</h2></div>
-        <p style="color:var(--muted);font-size:.82rem;margin-bottom:.75rem">Genera todos los partidos automáticamente una vez que tengas los jugadores listos.</p>
+        <p style="color:var(--muted);font-size:.82rem;margin-bottom:.75rem">Elige el formato y genera los partidos una vez que tengas los jugadores listos.</p>
+        <div class="row" style="margin-bottom:.75rem">
+          <div class="field"><label>Formato del torneo</label>
+            <select id="t-formato" onchange="toggleGrupoOpts()">
+              <option value="eliminacion">Eliminación directa</option>
+              <option value="grupos">Grupos + Eliminación</option>
+              <option value="liga">Todos contra todos (Liga)</option>
+            </select>
+          </div>
+          <div class="field" id="campo-por-grupo" style="display:none"><label>Jugadores por grupo</label>
+            <select id="t-porgrupo">
+              <option value="3">3 por grupo</option>
+              <option value="4" selected>4 por grupo</option>
+              <option value="5">5 por grupo</option>
+            </select>
+          </div>
+        </div>
         <div style="display:flex;gap:.75rem;flex-wrap:wrap">
           <button class="btn btn-gold" onclick="generarFixture()"><i class="fas fa-random"></i> Generar Fixture</button>
           <button class="btn btn-outline" id="btn-fase-elim" style="display:none" onclick="generarFaseEliminatoria()"><i class="fas fa-trophy"></i> Generar Fase Eliminatoria</button>
@@ -411,23 +406,15 @@ window.toggleGrupoOpts = function(){
 // ══════════════════════════════════════════════
 window.crearTorneo = async function(){
   const nombre = document.getElementById('t-nombre').value.trim();
-  const formato = document.getElementById('t-formato').value;
   const nEsp = parseInt(document.getElementById('t-njugadores').value)||0;
   const msg = document.getElementById('create-msg');
   if(!nombre){ showMsg(msg,'err','Ingresa un nombre'); return; }
-  const data = {nombre,formato,estado:'pendiente',jugadores:[],partidos:[],nEsperados:nEsp,createdAt:serverTimestamp()};
-  if(formato==='grupos'){
-    data.porGrupo = parseInt(document.getElementById('t-porgrupo').value)||4;
-    data.clasificadosPorGrupo = 2;
-    data.inscripcionEstado = 'cerrado';
-    data.inscripcionLimite = 0;
-  }
+  const data = {nombre,formato:'eliminacion',estado:'pendiente',jugadores:[],partidos:[],nEsperados:nEsp,inscripcionEstado:'cerrado',inscripcionLimite:0,createdAt:serverTimestamp()};
   try{
     const ref = await addDoc(collection(db,'torneos'),data);
     showMsg(msg,'ok','✅ Torneo creado');
     document.getElementById('t-nombre').value='';
     document.getElementById('t-njugadores').value='';
-    document.getElementById('rec-box').style.display='none';
     loadTorneos();
     abrirMgmt(ref.id,{...data,id:ref.id});
   }catch(e){ showMsg(msg,'err','Error: '+e.message); }
@@ -463,6 +450,12 @@ function abrirMgmt(id, data){
   document.getElementById('torneo-mgmt').style.display='block';
   document.getElementById('mgmt-title').textContent = data.nombre;
   document.getElementById('torneo-mgmt').scrollIntoView({behavior:'smooth'});
+  // Setear selector de formato con el valor guardado (si existe)
+  const fmtSel = document.getElementById('t-formato');
+  if(fmtSel && data.formato) fmtSel.value = data.formato;
+  const pgSel = document.getElementById('t-porgrupo');
+  if(pgSel && data.porGrupo) pgSel.value = data.porGrupo;
+  toggleGrupoOpts();
   renderJugadores();
   renderInscripcion();
   loadPartidos();
@@ -556,22 +549,24 @@ window.generarFixture = async function(){
   if(!T){ showMsg(msg,'err','Selecciona un torneo'); return; }
   const js=T.jugadores||[];
   if(js.length<2){ showMsg(msg,'err','Necesitas al menos 2 jugadores'); return; }
-  if(!confirm(`¿Generar fixture para ${js.length} jugadores? Se sobreescribirán los partidos existentes.`)) return;
+  // Leer formato y porGrupo del selector en el panel
+  const formato = document.getElementById('t-formato').value;
+  const porGrupo = parseInt(document.getElementById('t-porgrupo').value)||4;
+  if(!confirm(`¿Generar fixture (${formato}) para ${js.length} jugadores? Se sobreescribirán los partidos existentes.`)) return;
   const shuffled=shuffle([...js]);
   let partidos=[], grupos=null;
-  if(T.formato==='eliminacion'){
+  if(formato==='eliminacion'){
     partidos=generarElim(shuffled);
-  } else if(T.formato==='grupos'){
-    const pg = T.porGrupo || 4;
-    const {gruposArr}=gruposOptimos(shuffled, pg);
+  } else if(formato==='grupos'){
+    const {gruposArr}=gruposOptimos(shuffled, porGrupo);
     grupos={}; gruposArr.forEach((g,i)=>{ grupos[`g${i}`]=g.map(j=>j.id); });
     partidos=generarGrupos(gruposArr);
   } else {
     partidos=generarLiga(shuffled);
   }
-  const payload={partidos,...(grupos?{grupos}:{})};
+  const payload={partidos,formato,...(grupos?{grupos,porGrupo,clasificadosPorGrupo:2}:{})};
   await updateDoc(doc(db,'torneos',T.id),payload);
-  T={...T,partidos,grupos};
+  T={...T,partidos,grupos,formato,...(grupos?{porGrupo,clasificadosPorGrupo:2}:{})};
   loadPartidos();
   showMsg(msg,'ok',`✅ Fixture generado: ${partidos.length} partidos`);
 };
