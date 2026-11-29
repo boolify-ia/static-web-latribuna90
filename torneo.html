@@ -181,6 +181,14 @@
     <h3 id="insc-titulo">⚽ Inscribirse</h3>
     <div id="insc-cupos" style="font-size:.8rem;color:rgba(245,240,232,0.6);text-align:center;margin-bottom:.75rem"></div>
     <div class="field"><label>Tu nombre / apodo *</label><input id="insc-nombre" type="text" placeholder="Ej: El Pibe" maxlength="30"></div>
+    <div class="field">
+      <label>Foto (opcional)</label>
+      <div style="display:flex;align-items:center;gap:.75rem">
+        <div id="insc-foto-preview" style="width:56px;height:56px;border-radius:50%;background:rgba(212,175,55,.15);border:1px solid rgba(212,175,55,.3);display:flex;align-items:center;justify-content:center;font-size:1.5rem;flex-shrink:0;overflow:hidden">📷</div>
+        <label for="insc-foto-input" style="cursor:pointer;background:rgba(255,255,255,.06);border:1px solid rgba(212,175,55,.3);border-radius:.6rem;padding:.5rem .9rem;font-size:.8rem;text-transform:none;letter-spacing:0;color:var(--cream)">Elegir foto</label>
+        <input id="insc-foto-input" type="file" accept="image/*" style="display:none" onchange="previsualizarFotoInsc(this)">
+      </div>
+    </div>
     <div id="insc-msg" class="msg" style="display:none"></div>
     <div style="display:flex;gap:.5rem;margin-top:.5rem">
       <button class="btn btn-gold" id="insc-btn" onclick="enviarInscripcionModal()" style="flex:1"><i class="fas fa-futbol"></i> Inscribirme</button>
@@ -303,11 +311,27 @@ async function init(){
         </div>
         <div style="display:flex;flex-direction:column;gap:.75rem">
           <div class="field"><label>Tu nombre / apodo *</label><input id="ins-nombre" type="text" placeholder="Ej: El Pibe" maxlength="30"></div>
+          <div class="field">
+            <label>Foto (opcional)</label>
+            <div style="display:flex;align-items:center;gap:.75rem">
+              <div id="ins-foto-preview" style="width:56px;height:56px;border-radius:50%;background:rgba(212,175,55,.15);border:1px solid rgba(212,175,55,.3);display:flex;align-items:center;justify-content:center;font-size:1.5rem;flex-shrink:0;overflow:hidden">📷</div>
+              <label for="ins-foto-input" style="cursor:pointer;background:rgba(255,255,255,.06);border:1px solid rgba(212,175,55,.3);border-radius:.6rem;padding:.5rem .9rem;font-size:.8rem;text-transform:none;letter-spacing:0;color:var(--cream)">Elegir foto</label>
+              <input id="ins-foto-input" type="file" accept="image/*" style="display:none" onchange="previsualizarFotoIns(this)">
+            </div>
+          </div>
           <div id="ins-msg" class="msg" style="display:none"></div>
           <button class="btn btn-gold" onclick="enviarInscripcion()" style="width:100%;font-size:1rem;padding:.85rem"><i class="fas fa-futbol"></i> Inscribirme</button>
           <p style="font-size:.72rem;color:var(--muted);text-align:center">Tu inscripción será revisada por el admin antes de ser confirmada.</p>
         </div>
       </div>`;
+
+    let _insFotoBlob = null;
+    window.previsualizarFotoIns = function(input){
+      const file = input.files[0]; if(!file) return;
+      _insFotoBlob = file;
+      const url = URL.createObjectURL(file);
+      document.getElementById('ins-foto-preview').innerHTML = `<img src="${url}" style="width:100%;height:100%;object-fit:cover">`;
+    };
 
     window.enviarInscripcion = async function(){
       const nombre = document.getElementById('ins-nombre').value.trim();
@@ -316,7 +340,17 @@ async function init(){
       const btn = document.querySelector('#main-content .btn-gold');
       btn.disabled=true; btn.textContent='Enviando...';
       try{
-        const nuevo = {id:'ins-'+Date.now().toString(36), nombre, foto:null, timestamp:Date.now()};
+        let foto = null;
+        if(_insFotoBlob){
+          btn.textContent='Subiendo foto...';
+          const fd = new FormData();
+          fd.append('file', _insFotoBlob);
+          fd.append('upload_preset', 'ml_jugadores');
+          fd.append('folder', 'jugadores');
+          const res = await fetch('https://api.cloudinary.com/v1_1/ya5f50q5/image/upload', {method:'POST', body:fd});
+          if(res.ok) foto = (await res.json()).secure_url;
+        }
+        const nuevo = {id:'ins-'+Date.now().toString(36), nombre, foto, timestamp:Date.now()};
         await updateDoc(doc(db,'torneos',torneoId),{inscritosPendientes: arrayUnion(nuevo)});
         document.getElementById('main-content').innerHTML = `
           <div class="no-torneo">
@@ -725,17 +759,40 @@ function avatar(j, size=36){
 function avatarSm(j){ return avatar(j, 22); }
 
 // ── Inscripción pública (modal) ──────────────────────────────
+let _inscFotoBlob = null;
+
+window.previsualizarFotoInsc = function(input){
+  const file = input.files[0];
+  if(!file) return;
+  _inscFotoBlob = file;
+  const url = URL.createObjectURL(file);
+  document.getElementById('insc-foto-preview').innerHTML = `<img src="${url}" style="width:100%;height:100%;object-fit:cover">`;
+};
+
+async function subirFotoInsc(){
+  if(!_inscFotoBlob) return null;
+  const fd = new FormData();
+  fd.append('file', _inscFotoBlob);
+  fd.append('upload_preset', 'ml_jugadores');
+  fd.append('folder', 'jugadores');
+  const res = await fetch('https://api.cloudinary.com/v1_1/ya5f50q5/image/upload', {method:'POST', body:fd});
+  if(!res.ok) throw new Error('Error subiendo foto');
+  return (await res.json()).secure_url;
+}
+
 window.mostrarFormInscripcion = function(){
   const overlay = document.getElementById('insc-overlay');
   if(!overlay || !_torneoInscripcion) return;
   const t = _torneoInscripcion;
   document.getElementById('insc-titulo').textContent = `⚽ ${t.nombre||'Inscribirse'}`;
   const inscritos = (t.inscritosPendientes||[]).length + (t.jugadores||[]).length;
-  const limEl = document.getElementById('insc-cupos');
-  limEl.textContent = t.inscripcionMsg
+  document.getElementById('insc-cupos').textContent = t.inscripcionMsg
     ? t.inscripcionMsg
     : (t.inscripcionLimite>0 ? `${inscritos} de ${t.inscripcionLimite} cupos ocupados` : '');
   document.getElementById('insc-nombre').value = '';
+  document.getElementById('insc-foto-preview').innerHTML = '📷';
+  document.getElementById('insc-foto-input').value = '';
+  _inscFotoBlob = null;
   document.getElementById('insc-msg').style.display = 'none';
   document.getElementById('insc-btn').disabled = false;
   document.getElementById('insc-btn').innerHTML = '<i class="fas fa-futbol"></i> Inscribirme';
@@ -758,7 +815,12 @@ window.enviarInscripcionModal = async function(){
     const { updateDoc, doc, arrayUnion } = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
     const tid = window._getTorneoId ? window._getTorneoId() : null;
     if(!tid || !window._db){ throw new Error('Sin conexión'); }
-    const nuevo = {id:'ins-'+Date.now().toString(36), nombre, foto:null, timestamp:Date.now()};
+    let foto = null;
+    if(_inscFotoBlob){
+      btn.innerHTML='Subiendo foto...';
+      foto = await subirFotoInsc();
+    }
+    const nuevo = {id:'ins-'+Date.now().toString(36), nombre, foto, timestamp:Date.now()};
     await updateDoc(doc(window._db, 'torneos', tid), {inscritosPendientes: arrayUnion(nuevo)});
     msgEl.style.display='block'; msgEl.className='msg ok'; msgEl.textContent='✅ ¡Inscripción enviada! El admin la revisará pronto.';
     btn.style.display='none';
